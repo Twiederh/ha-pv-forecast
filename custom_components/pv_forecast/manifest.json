@@ -1,12 +1,12 @@
 {
   "domain": "pv_forecast",
   "name": "PV Ertragsprognose",
-  "codeowners": [],
+  "codeowners": ["@Twiederh"],
   "config_flow": true,
-  "documentation": "https://github.com/thomas/ha-pv-forecast",
+  "documentation": "https://github.com/Twiederh/ha-pv-forecast",
   "integration_type": "hub",
   "iot_class": "cloud_polling",
-  "issue_tracker": "https://github.com/thomas/ha-pv-forecast/issues",
+  "issue_tracker": "https://github.com/Twiederh/ha-pv-forecast/issues",
   "requirements": [],
   "version": "0.1.0"
 }
