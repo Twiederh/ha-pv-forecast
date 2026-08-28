@@ -1,0 +1,56 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "PV Ertragsprognose einrichten",
+        "description": "Trage deinen PVOutput.org API-Key und die System-IDs deiner Anlagen ein. Standort (Breiten-/Längengrad) wird automatisch von Home Assistant übernommen.",
+        "data": {
+          "api_key": "PVOutput API-Key",
+          "system_1_sid": "Anlage 1: System-ID",
+          "system_1_name": "Anlage 1: Name",
+          "system_2_sid": "Anlage 2: System-ID (optional)",
+          "system_2_name": "Anlage 2: Name",
+          "system_3_sid": "Anlage 3: System-ID (optional)",
+          "system_3_name": "Anlage 3: Name",
+          "history_years": "Jahre Historie für das Modell",
+          "forecast_days": "Prognosetage (inkl. heute)"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "API-Key oder System-ID wurde von PVOutput abgelehnt.",
+      "cannot_connect": "PVOutput.org ist gerade nicht erreichbar.",
+      "no_systems": "Bitte mindestens eine System-ID eintragen.",
+      "invalid_system_id": "System-ID muss eine Zahl sein."
+    },
+    "abort": {
+      "already_configured": "Diese Anlagen-Kombination ist bereits konfiguriert."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "PV Ertragsprognose - Einstellungen",
+        "data": {
+          "history_years": "Jahre Historie für das Modell",
+          "forecast_days": "Prognosetage (inkl. heute)",
+          "update_interval_minutes": "Aktualisierungsintervall (Minuten)",
+          "latitude": "Breitengrad (Standard: Home Assistant)",
+          "longitude": "Längengrad (Standard: Home Assistant)"
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "day_0": { "name": "Heute" },
+      "day_1": { "name": "Morgen" },
+      "day_2": { "name": "Übermorgen" },
+      "day_3": { "name": "In 3 Tagen" },
+      "day_4": { "name": "In 4 Tagen" },
+      "next_hour": { "name": "Nächste Stunde" },
+      "last_actual": { "name": "Letzter bestätigter Ertrag" },
+      "history_days_available": { "name": "Trainingsdaten (Tage)" }
+    }
+  }
+}

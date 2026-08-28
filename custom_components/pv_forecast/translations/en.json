@@ -1,0 +1,56 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Set up PV Forecast",
+        "description": "Enter your PVOutput.org API key and your systems' System IDs. Location (latitude/longitude) is taken from Home Assistant automatically.",
+        "data": {
+          "api_key": "PVOutput API key",
+          "system_1_sid": "System 1: System ID",
+          "system_1_name": "System 1: Name",
+          "system_2_sid": "System 2: System ID (optional)",
+          "system_2_name": "System 2: Name",
+          "system_3_sid": "System 3: System ID (optional)",
+          "system_3_name": "System 3: Name",
+          "history_years": "Years of history for the model",
+          "forecast_days": "Forecast days (including today)"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "PVOutput rejected the API key or system ID.",
+      "cannot_connect": "Could not reach PVOutput.org.",
+      "no_systems": "Please enter at least one system ID.",
+      "invalid_system_id": "System ID must be a number."
+    },
+    "abort": {
+      "already_configured": "This combination of systems is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "PV Forecast - Options",
+        "data": {
+          "history_years": "Years of history for the model",
+          "forecast_days": "Forecast days (including today)",
+          "update_interval_minutes": "Update interval (minutes)",
+          "latitude": "Latitude (default: Home Assistant)",
+          "longitude": "Longitude (default: Home Assistant)"
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "day_0": { "name": "Today" },
+      "day_1": { "name": "Tomorrow" },
+      "day_2": { "name": "Day after tomorrow" },
+      "day_3": { "name": "In 3 days" },
+      "day_4": { "name": "In 4 days" },
+      "next_hour": { "name": "Next hour" },
+      "last_actual": { "name": "Last confirmed generation" },
+      "history_days_available": { "name": "Training data (days)" }
+    }
+  }
+}
