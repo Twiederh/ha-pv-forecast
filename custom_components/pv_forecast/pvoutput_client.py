@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from dataclasses import dataclass
 from datetime import date, timedelta
 
@@ -38,12 +39,12 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 
 
-class PVOutputAuthError(Exception):
-    """Raised when PVOutput rejects the API key / system id."""
-
-
 class PVOutputError(Exception):
-    """Raised for any other PVOutput API failure."""
+    """Raised for any PVOutput API failure."""
+
+
+class PVOutputAuthError(PVOutputError):
+    """Raised when PVOutput rejects the API key / system id."""
 
 
 @dataclass
@@ -85,7 +86,10 @@ class PVOutputClient:
             if resp.status == 401:
                 raise PVOutputAuthError(await resp.text())
             if resp.status != 200:
-                raise PVOutputError(f"HTTP {resp.status}: {await resp.text()}")
+                body = await resp.text()
+                # "No status yet today" still proves that the login works.
+                if resp.status != 400 or not _is_no_data(body):
+                    raise PVOutputError(f"HTTP {resp.status}: {body}")
 
     async def async_get_daily_output(
         self, sid: int, date_from: date, date_to: date, max_pages: int | None = None
@@ -107,7 +111,15 @@ class PVOutputClient:
                 break
 
             window_start = max(date_from, window_end - timedelta(days=self._max_batch_days - 1))
-            page = await self._async_fetch_page(sid, window_start, window_end)
+            try:
+                page = await self._async_fetch_page(sid, window_start, window_end)
+            except PVOutputError as err:
+                if not results:
+                    raise
+                # Keep what this call already downloaded; the caller
+                # continues from there next time.
+                _LOGGER.debug("PVOutput system %s: stopping early: %s", sid, err)
+                break
             pages_fetched += 1
 
             if page is None:
@@ -147,7 +159,7 @@ class PVOutputClient:
         """Fetch one getoutput.jsp page. Returns None if the batch size
         (``limit``) was rejected and should be retried with a smaller one.
         """
-        await self._async_pace()
+        self._check_rate_limit()
 
         headers = {HEADER_APIKEY: self._api_key, HEADER_SYSTEMID: str(sid)}
         params = {
@@ -157,41 +169,47 @@ class PVOutputClient:
             "ascending": "0",
         }
 
-        async with self._session.get(
-            PVOUTPUT_GETOUTPUT_URL,
-            headers=headers,
-            params=params,
-            timeout=aiohttp.ClientTimeout(total=30),
-        ) as resp:
-            self._remember_rate_limit(resp)
-            body = await resp.text()
+        try:
+            async with self._session.get(
+                PVOUTPUT_GETOUTPUT_URL,
+                headers=headers,
+                params=params,
+                timeout=aiohttp.ClientTimeout(total=30),
+            ) as resp:
+                self._remember_rate_limit(resp)
+                body = await resp.text()
+        except (aiohttp.ClientError, asyncio.TimeoutError) as err:
+            raise PVOutputError(f"{type(err).__name__}: {err}") from err
 
-            if resp.status == 401:
-                raise PVOutputAuthError(body)
+        if resp.status == 401:
+            raise PVOutputAuthError(body)
 
-            if resp.status == 400 and not self._batch_days_confirmed:
-                # Most likely our optimistic 366-day limit was rejected
-                # because this is a non-donating account. Back off once and
-                # let the caller retry with the smaller batch size.
-                _LOGGER.info(
-                    "PVOutput rejected limit=%s (%s), retrying with %s",
-                    self._max_batch_days,
-                    body.strip(),
-                    PVOUTPUT_MAX_BATCH_DAYS_FALLBACK,
-                )
-                self._max_batch_days = PVOUTPUT_MAX_BATCH_DAYS_FALLBACK
-                self._batch_days_confirmed = True
-                return None
+        if resp.status == 400 and _is_no_data(body):
+            return []
 
-            if resp.status == 403:
-                _LOGGER.warning("PVOutput rate limit hit: %s", body.strip())
-                raise PVOutputError(f"Rate limited: {body.strip()}")
-
-            if resp.status != 200:
-                raise PVOutputError(f"HTTP {resp.status}: {body.strip()}")
-
+        if resp.status == 400 and not self._batch_days_confirmed:
+            # Most likely our optimistic 366-day limit was rejected
+            # because this is a non-donating account. Back off once and
+            # let the caller retry with the smaller batch size.
+            _LOGGER.info(
+                "PVOutput rejected limit=%s (%s), retrying with %s",
+                self._max_batch_days,
+                body.strip(),
+                PVOUTPUT_MAX_BATCH_DAYS_FALLBACK,
+            )
+            self._max_batch_days = PVOUTPUT_MAX_BATCH_DAYS_FALLBACK
             self._batch_days_confirmed = True
-            return _parse_getoutput_csv(body)
+            return None
+
+        if resp.status == 403:
+            _LOGGER.warning("PVOutput rate limit hit: %s", body.strip())
+            raise PVOutputError(f"Rate limited: {body.strip()}")
+
+        if resp.status != 200:
+            raise PVOutputError(f"HTTP {resp.status}: {body.strip()}")
+
+        self._batch_days_confirmed = True
+        return _parse_getoutput_csv(body)
 
     def _remember_rate_limit(self, resp: aiohttp.ClientResponse) -> None:
         remaining = resp.headers.get(HEADER_RATE_LIMIT_REMAINING)
@@ -207,26 +225,26 @@ class PVOutputClient:
             except ValueError:
                 pass
 
-    async def _async_pace(self) -> None:
-        """Sleep only if we're actually close to the hourly rate limit.
+    def _check_rate_limit(self) -> None:
+        """Refuse to call PVOutput while the hourly quota is used up.
 
-        Call volume here is bounded by design (a handful of pages per
-        system per update cycle, cycles are 30+ minutes apart), so as long
-        as PVOutput's own rate-limit headers show headroom there's no
-        reason to slow down. Blindly sleeping ~65s (3600/FALLBACK_MAX_CALLS_
-        PER_HOUR) before every single page - as this used to do - turns a
-        3-system backfill into 6+ minutes of dead time on every update,
-        long enough that Home Assistant cancels the initial setup before
-        it ever completes.
+        Waiting here instead would hold up the whole update (and Home
+        Assistant's startup) for minutes. The coordinator keeps its data and
+        simply continues with the next update cycle.
         """
-        if self._rate_limit_remaining is not None and self._rate_limit_remaining <= 2:
-            import time
+        if (
+            self._rate_limit_remaining is not None
+            and self._rate_limit_remaining <= 2
+            and self._rate_limit_reset is not None
+            and time.time() < self._rate_limit_reset
+        ):
+            raise PVOutputError("Hourly rate limit used up, continuing later")
 
-            now = int(time.time())
-            reset_at = self._rate_limit_reset or (now + 60)
-            wait = max(1, reset_at - now)
-            _LOGGER.info("PVOutput rate limit nearly exhausted, waiting %s s", wait)
-            await asyncio.sleep(min(wait, 300))
+
+def _is_no_data(body: str) -> bool:
+    """Whether a 400 response only says that there is nothing to return."""
+    text = body.lower()
+    return any(hint in text for hint in ("no output", "no data", "no status", "not found"))
 
 
 def _parse_getoutput_csv(body: str) -> list[DailyOutput]:

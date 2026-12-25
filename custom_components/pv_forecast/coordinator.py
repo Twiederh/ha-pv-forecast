@@ -216,7 +216,25 @@ class PvForecastCoordinator(DataUpdateCoordinator[ForecastData]):
     async def _async_update_system_generation(
         self, store_data: dict, sid: int, date_from: date, date_to: date
     ) -> None:
+        """Fetch new days first, then continue the backfill if there is one."""
         generation: dict[str, int] = store_data["generation"].setdefault(str(sid), {})
+
+        if generation:
+            # Everything since the newest known day, which was probably still
+            # incomplete when it was fetched. Also closes the gap after Home
+            # Assistant was off, and keeps running while a backfill is going on.
+            recent_from = max(
+                date_from,
+                min(
+                    date.fromisoformat(max(generation)),
+                    date_to - timedelta(days=RECENT_DAYS_REFRESH - 1),
+                ),
+            )
+            for rec in await self._pvoutput.async_get_daily_output(
+                sid, recent_from, date_to, max_pages=BACKFILL_PAGES_PER_SYSTEM_PER_UPDATE
+            ):
+                generation[rec.day.isoformat()] = rec.generated_wh
+
         cursor_map: dict[str, str] = store_data["generation_cursor"]
         oldest_str = cursor_map.get(str(sid))
 
@@ -237,13 +255,6 @@ class PvForecastCoordinator(DataUpdateCoordinator[ForecastData]):
                 # Nothing returned for this whole window: treat the range
                 # as exhausted so we stop re-querying it every cycle.
                 cursor_map[str(sid)] = date_from.isoformat()
-        else:
-            recent_from = date_to - timedelta(days=RECENT_DAYS_REFRESH - 1)
-            records = await self._pvoutput.async_get_daily_output(
-                sid, recent_from, date_to, max_pages=1
-            )
-            for rec in records:
-                generation[rec.day.isoformat()] = rec.generated_wh
 
     # -- Model + prediction ----------------------------------------------
 
@@ -382,7 +393,9 @@ def _build_samples(generation: dict[str, int], weather_by_date: dict[str, dict])
         if weather is None:
             continue
         sun_hours = weather.get("sun_hours")
-        if sun_hours is None or sun_hours <= 0:
+        # Days without any sunshine matter: they are what a dull winter day
+        # yields, and without them the model overestimates such days.
+        if sun_hours is None or sun_hours < 0:
             continue
         try:
             month = date.fromisoformat(date_str).month

@@ -92,7 +92,7 @@ class PvForecastConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     await client.async_verify(systems[0]["sid"])
                 except PVOutputAuthError:
                     errors["base"] = "invalid_auth"
-                except (PVOutputError, aiohttp.ClientError):
+                except (PVOutputError, aiohttp.ClientError, TimeoutError):
                     errors["base"] = "cannot_connect"
 
             if not errors:

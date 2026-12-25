@@ -106,8 +106,7 @@ def _ordinary_least_squares(xs: list[float], ys: list[float]) -> tuple[float, fl
     n = len(xs)
     if n == 1:
         x, y = xs[0], ys[0]
-        slope = (y / x) if x > 0 else 0.0
-        return 0.0, slope
+        return (0.0, y / x) if x > 0 else (y, 0.0)
 
     sum_x = sum(xs)
     sum_y = sum(ys)
@@ -120,8 +119,7 @@ def _ordinary_least_squares(xs: list[float], ys: list[float]) -> tuple[float, fl
         # hours) - fall back to average ratio through the origin.
         avg_x = sum_x / n
         avg_y = sum_y / n
-        slope = (avg_y / avg_x) if avg_x > 0 else 0.0
-        return 0.0, slope
+        return (0.0, avg_y / avg_x) if avg_x > 0 else (avg_y, 0.0)
 
     slope = (n * sum_xy - sum_x * sum_y) / denominator
     intercept = (sum_y - slope * sum_x) / n

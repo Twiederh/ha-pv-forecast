@@ -10,9 +10,10 @@ No API key is required for non-commercial use. Two endpoints are used:
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import aiohttp
 
@@ -44,6 +45,8 @@ class DailyWeather:
 @dataclass
 class HourlyIrradiance:
     """One hour's forecast shortwave radiation (W/m^2), naive local time.
+
+    ``hour`` is the *start* of the hour.
 
     Used only to shape a day's total forecast kWh into an hourly curve -
     not accurate enough on its own to derive absolute generation from.
@@ -98,13 +101,7 @@ class OpenMeteoClient:
             "forecast_days": str(forecast_days),
             "timezone": "auto",
         }
-        async with self._session.get(
-            OPEN_METEO_FORECAST_URL, params=params, timeout=aiohttp.ClientTimeout(total=30)
-        ) as resp:
-            body = await resp.json(content_type=None)
-            if resp.status != 200:
-                reason = body.get("reason") if isinstance(body, dict) else None
-                raise OpenMeteoError(f"HTTP {resp.status}: {reason or body}")
+        body = await self._async_get_json(OPEN_METEO_FORECAST_URL, params)
 
         hourly = body.get("hourly")
         if not hourly or "time" not in hourly:
@@ -117,17 +114,30 @@ class OpenMeteoClient:
         for i, iso_time in enumerate(times):
             if radiation[i] is None:
                 continue
-            results.append(HourlyIrradiance(hour=datetime.fromisoformat(iso_time), radiation=radiation[i]))
+            # Open-Meteo reports radiation as the mean of the *preceding*
+            # hour: the value labelled 13:00 covers 12:00-13:00.
+            hour = datetime.fromisoformat(iso_time) - timedelta(hours=1)
+            results.append(HourlyIrradiance(hour=hour, radiation=radiation[i]))
         return results
 
+    async def _async_get_json(self, url: str, params: dict[str, str]) -> dict:
+        """GET ``url``; every failure is raised as OpenMeteoError."""
+        try:
+            async with self._session.get(
+                url, params=params, timeout=aiohttp.ClientTimeout(total=30)
+            ) as resp:
+                body = await resp.json(content_type=None)
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as err:
+            raise OpenMeteoError(f"{type(err).__name__}: {err}") from err
+        if resp.status != 200:
+            reason = body.get("reason") if isinstance(body, dict) else None
+            raise OpenMeteoError(f"HTTP {resp.status}: {reason or body}")
+        if not isinstance(body, dict):
+            raise OpenMeteoError(f"Unexpected Open-Meteo response: {body}")
+        return body
+
     async def _async_fetch(self, url: str, params: dict[str, str]) -> list[DailyWeather]:
-        async with self._session.get(
-            url, params=params, timeout=aiohttp.ClientTimeout(total=30)
-        ) as resp:
-            body = await resp.json(content_type=None)
-            if resp.status != 200:
-                reason = body.get("reason") if isinstance(body, dict) else None
-                raise OpenMeteoError(f"HTTP {resp.status}: {reason or body}")
+        body = await self._async_get_json(url, params)
 
         daily = body.get("daily")
         if not daily or "time" not in daily:
